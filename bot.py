@@ -8,15 +8,19 @@ Usage:
     python bot.py
 """
 
+import json
 import logging
 import sys
 import time
+from datetime import datetime, timezone
 
 import ccxt
 
 from config import load_config
 from exchange import BinanceExchange
 from strategy import calculate_rsi, get_signal
+
+TRADES_FILE = "trades.jsonl"
 
 
 # ---------------------------------------------------------------------------
@@ -39,6 +43,24 @@ def setup_logging():
 
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Trade history logging
+# ---------------------------------------------------------------------------
+
+def _record_trade(side: str, amount: float, price: float, value: float):
+    """Append one trade record to trades.jsonl for the dashboard to read."""
+    key = "cost" if side == "BUY" else "proceeds"
+    entry = {
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "side": side,
+        "amount": round(amount, 6),
+        "price": round(price, 6),
+        key: round(value, 4),
+    }
+    with open(TRADES_FILE, "a") as f:
+        f.write(json.dumps(entry) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -132,11 +154,12 @@ def run():
                     logger.info("Signal: BUY — RSI=%.2f is oversold. Buying %.2f %s of %s...",
                                 rsi, trade_amount, quote_asset, base_asset)
                     order = exchange.buy_market(symbol, trade_amount)
-                    filled = order.get("filled", "?")
-                    cost = order.get("cost", "?")
-                    avg_price = order.get("average", "?")
-                    logger.info("BUY executed: %.6s %s @ avg $%s (cost: $%s)",
+                    filled = order.get("filled", 0)
+                    cost = order.get("cost", trade_amount)
+                    avg_price = order.get("average", current_price)
+                    logger.info("BUY executed: %s %s @ avg $%s (cost: $%s)",
                                 filled, base_asset, avg_price, cost)
+                    _record_trade("BUY", float(filled or 0), float(avg_price or current_price), float(cost or trade_amount))
 
             elif signal == "SELL":
                 if not in_position:
@@ -145,11 +168,12 @@ def run():
                     logger.info("Signal: SELL — RSI=%.2f is overbought. Selling %.6f %s...",
                                 rsi, xrp_balance, base_asset)
                     order = exchange.sell_market(symbol, xrp_balance)
-                    filled = order.get("filled", "?")
-                    cost = order.get("cost", "?")
-                    avg_price = order.get("average", "?")
+                    filled = order.get("filled", xrp_balance)
+                    proceeds = order.get("cost", 0)
+                    avg_price = order.get("average", current_price)
                     logger.info("SELL executed: %s %s @ avg $%s (received: $%s)",
-                                filled, base_asset, avg_price, cost)
+                                filled, base_asset, avg_price, proceeds)
+                    _record_trade("SELL", float(filled or xrp_balance), float(avg_price or current_price), float(proceeds or 0))
 
             else:
                 logger.info("Signal: HOLD — RSI=%.2f is neutral (%.1f–%.1f).",

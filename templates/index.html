@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XRP RSI Trading Bot</title>
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0d1117;
+      --surface:   #161b22;
+      --border:    #30363d;
+      --text:      #e6edf3;
+      --muted:     #8b949e;
+      --green:     #3fb950;
+      --red:       #f85149;
+      --yellow:    #d29922;
+      --blue:      #388bfd;
+      --purple:    #bc8cff;
+      --radius:    8px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      min-height: 100vh;
+    }
+
+    /* ── NAV ────────────────────────────────────────────────────────── */
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 16px;
+    }
+    .nav-brand svg { flex-shrink: 0; }
+    .nav-right { display: flex; align-items: center; gap: 12px; }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      border: 1px solid transparent;
+      transition: all 0.3s;
+    }
+    .status-badge.running {
+      background: rgba(63,185,80,0.12);
+      border-color: rgba(63,185,80,0.4);
+      color: var(--green);
+    }
+    .status-badge.stopped {
+      background: rgba(248,81,73,0.12);
+      border-color: rgba(248,81,73,0.4);
+      color: var(--red);
+    }
+    .dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .dot.pulse { animation: pulse 1.5s infinite; }
+    @keyframes pulse {
+      0%,100% { opacity: 1; }
+      50%      { opacity: 0.3; }
+    }
+
+    .btn {
+      padding: 6px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: #21262d; border-color: #6e7681; }
+    .btn-start { border-color: rgba(63,185,80,0.5); color: var(--green); }
+    .btn-start:hover { background: rgba(63,185,80,0.1); border-color: var(--green); }
+    .btn-stop  { border-color: rgba(248,81,73,0.5);  color: var(--red); }
+    .btn-stop:hover  { background: rgba(248,81,73,0.1);  border-color: var(--red); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .last-updated {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    /* ── LAYOUT ─────────────────────────────────────────────────────── */
+    .page { padding: 20px 24px; }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 900px) {
+      .stats-row { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 16px;
+    }
+    @media (max-width: 1100px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    .charts-col { display: flex; flex-direction: column; gap: 16px; }
+    .sidebar    { display: flex; flex-direction: column; gap: 16px; }
+
+    /* ── CARDS ──────────────────────────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .card-value {
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .card-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .green { color: var(--green); }
+    .red   { color: var(--red); }
+    .yellow { color: var(--yellow); }
+    .blue  { color: var(--blue); }
+    .purple { color: var(--purple); }
+
+    /* ── CHART PANELS ───────────────────────────────────────────────── */
+    .chart-panel { display: flex; flex-direction: column; }
+    .chart-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .chart-panel-title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .chart-panel-sub { font-size: 12px; color: var(--muted); }
+    #price-chart { width: 100%; height: 280px; border-radius: 6px; overflow: hidden; }
+    #rsi-chart   { width: 100%; height: 160px; border-radius: 6px; overflow: hidden; }
+    .chart-loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    /* ── SIGNAL BADGE ───────────────────────────────────────────────── */
+    .signal-badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+    .signal-BUY  { background: rgba(63,185,80,0.15);  color: var(--green); }
+    .signal-SELL { background: rgba(248,81,73,0.15);  color: var(--red); }
+    .signal-HOLD { background: rgba(139,148,158,0.15); color: var(--muted); }
+
+    /* ── PNL CARD ───────────────────────────────────────────────────── */
+    .pnl-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .pnl-item { text-align: center; }
+    .pnl-item-val {
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .pnl-item-label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* ── TRADE TABLE ────────────────────────────────────────────────── */
+    .trade-table-wrap {
+      overflow-y: auto;
+      max-height: 340px;
+      margin-top: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+      color: var(--muted);
+      text-align: left;
+      padding: 6px 8px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 7px 8px;
+      border-bottom: 1px solid rgba(48,54,61,0.5);
+      white-space: nowrap;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: rgba(255,255,255,0.03); }
+    .side-buy  { color: var(--green); font-weight: 700; }
+    .side-sell { color: var(--red);   font-weight: 700; }
+
+    .empty-state {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    /* ── RSI ZONE LABELS ────────────────────────────────────────────── */
+    .rsi-legend {
+      display: flex;
+      gap: 16px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .rsi-legend span { display: flex; align-items: center; gap: 4px; }
+    .rsi-dot { width: 8px; height: 2px; border-radius: 1px; display: inline-block; }
+
+    /* ── SPINNER ────────────────────────────────────────────────────── */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid var(--border);
+      border-top-color: var(--blue);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── NAVIGATION ──────────────────────────────────────────────────────── -->
+<nav class="nav">
+  <div class="nav-brand">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#388bfd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>
+    </svg>
+    XRP RSI Trading Bot
+  </div>
+  <div class="nav-right">
+    <span class="last-updated" id="last-updated">—</span>
+    <span class="status-badge stopped" id="status-badge">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">STOPPED</span>
+    </span>
+    <button class="btn btn-start" id="btn-start" onclick="startBot()">▶ Start</button>
+    <button class="btn btn-stop"  id="btn-stop"  onclick="stopBot()" disabled>■ Stop</button>
+  </div>
+</nav>
+
+<!-- ── PAGE ────────────────────────────────────────────────────────────── -->
+<div class="page">
+
+  <!-- ── STATS ROW ──────────────────────────────────────────────────── -->
+  <div class="stats-row">
+    <div class="card">
+      <div class="card-title">Price</div>
+      <div class="card-value blue" id="stat-price">—</div>
+      <div class="card-sub" id="stat-symbol">XRP/USDT</div>
+    </div>
+    <div class="card">
+      <div class="card-title">RSI (14)</div>
+      <div class="card-value" id="stat-rsi">—</div>
+      <div class="card-sub" id="stat-rsi-label">Loading…</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Signal</div>
+      <div class="card-value" id="stat-signal"><span class="signal-badge signal-HOLD">HOLD</span></div>
+      <div class="card-sub" id="stat-signal-sub">Waiting for data</div>
+    </div>
+    <div class="card">
+      <div class="card-title">XRP Balance</div>
+      <div class="card-value" id="stat-xrp">—</div>
+      <div class="card-sub" id="stat-xrp-usdt">≈ — USDT</div>
+    </div>
+    <div class="card">
+      <div class="card-title">USDT Balance</div>
+      <div class="card-value green" id="stat-usdt">—</div>
+      <div class="card-sub">Available to trade</div>
+    </div>
+  </div>
+
+  <!-- ── MAIN GRID ──────────────────────────────────────────────────── -->
+  <div class="main-grid">
+
+    <!-- LEFT: charts -->
+    <div class="charts-col">
+
+      <div class="card chart-panel">
+        <div class="chart-panel-header">
+          <div>
+            <div class="chart-panel-title">XRP/USDT · Price Chart</div>
+            <div class="chart-panel-sub" id="candle-interval-label">1h candles</div>
+          </div>
+        </div>
+        <div id="price-chart"><div class="chart-loading"><span class="spinner"></span>&nbsp; Loading chart…</div></div>
+      </div>
+
+      <div class="card chart-panel">
+        <div class="chart-panel-header">
+          <div>
+            <div class="chart-panel-title">RSI (14)</div>
+          </div>
+          <div class="rsi-legend">
+            <span><span class="rsi-dot" style="background:var(--red)"></span> Overbought (70)</span>
+            <span><span class="rsi-dot" style="background:var(--green)"></span> Oversold (30)</span>
+          </div>
+        </div>
+        <div id="rsi-chart"><div class="chart-loading"><span class="spinner"></span>&nbsp; Loading…</div></div>
+      </div>
+
+    </div>
+
+    <!-- RIGHT: sidebar -->
+    <div class="sidebar">
+
+      <!-- P&L -->
+      <div class="card">
+        <div class="card-title">Net P&amp;L</div>
+        <div class="card-value" id="pnl-total">—</div>
+        <div class="card-sub" id="pnl-sub">No completed trades yet</div>
+        <div class="pnl-grid" id="pnl-grid" style="display:none">
+          <div class="pnl-item">
+            <div class="pnl-item-val green" id="pnl-wins">0</div>
+            <div class="pnl-item-label">Wins</div>
+          </div>
+          <div class="pnl-item">
+            <div class="pnl-item-val red" id="pnl-losses">0</div>
+            <div class="pnl-item-label">Losses</div>
+          </div>
+          <div class="pnl-item">
+            <div class="pnl-item-val" id="pnl-trades">0</div>
+            <div class="pnl-item-label">Total Trades</div>
+          </div>
+          <div class="pnl-item">
+            <div class="pnl-item-val blue" id="pnl-winrate">0%</div>
+            <div class="pnl-item-label">Win Rate</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Trade History -->
+      <div class="card" style="flex:1">
+        <div class="card-title">Trade History</div>
+        <div class="trade-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Side</th>
+                <th>Amount</th>
+                <th>Price</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody id="trade-tbody">
+              <tr><td colspan="5" class="empty-state">No trades yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────────────────
+const STATUS_INTERVAL = 30_000;   // ms between status polls
+const CHART_INTERVAL  = 60_000;   // ms between chart refreshes
+
+let priceChart = null;
+let rsiChart   = null;
+let candleSeries = null;
+let rsiLineSeries = null;
+let rsiOversold = 30;
+let rsiOverbought = 70;
+
+// ── Utility ──────────────────────────────────────────────────────────────
+function fmt(n, decimals = 4) {
+  if (n == null) return '—';
+  return Number(n).toFixed(decimals);
+}
+function fmtUSD(n) {
+  if (n == null) return '—';
+  const abs = Math.abs(n);
+  const sign = n >= 0 ? '+' : '-';
+  if (abs >= 1000) return sign + '$' + abs.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  return sign + '$' + abs.toFixed(4);
+}
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('en-US', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false});
+}
+
+// ── Chart init ───────────────────────────────────────────────────────────
+function initCharts() {
+  const chartOpts = {
+    layout: { background: { color: '#161b22' }, textColor: '#8b949e' },
+    grid: { vertLines: { color: '#21262d' }, horzLines: { color: '#21262d' } },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    timeScale: { borderColor: '#30363d', timeVisible: true, secondsVisible: false },
+    rightPriceScale: { borderColor: '#30363d' },
+    handleScroll: true,
+    handleScale: true,
+  };
+
+  // Price chart
+  const priceEl = document.getElementById('price-chart');
+  priceEl.innerHTML = '';
+  priceChart = LightweightCharts.createChart(priceEl, { ...chartOpts, height: 280 });
+  candleSeries = priceChart.addCandlestickSeries({
+    upColor:   '#3fb950',
+    downColor: '#f85149',
+    borderUpColor:   '#3fb950',
+    borderDownColor: '#f85149',
+    wickUpColor:   '#3fb950',
+    wickDownColor: '#f85149',
+  });
+
+  // RSI chart
+  const rsiEl = document.getElementById('rsi-chart');
+  rsiEl.innerHTML = '';
+  rsiChart = LightweightCharts.createChart(rsiEl, {
+    ...chartOpts,
+    height: 160,
+    rightPriceScale: { borderColor: '#30363d', autoScale: false, scaleMargins: { top: 0.05, bottom: 0.05 } },
+  });
+  rsiChart.priceScale('right').applyOptions({ autoScale: false });
+
+  rsiLineSeries = rsiChart.addLineSeries({
+    color: '#bc8cff',
+    lineWidth: 2,
+    priceLineVisible: false,
+    lastValueVisible: true,
+  });
+  rsiLineSeries.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
+
+  // Sync crosshair between charts
+  priceChart.subscribeCrosshairMove(param => {
+    if (param.time) rsiChart.setCrosshairPosition(param.point?.x, param.time, rsiLineSeries);
+  });
+
+  // Handle resize
+  const ro = new ResizeObserver(() => {
+    priceChart.applyOptions({ width: priceEl.clientWidth });
+    rsiChart.applyOptions({ width: rsiEl.clientWidth });
+  });
+  ro.observe(priceEl);
+  ro.observe(rsiEl);
+}
+
+// ── Chart update ─────────────────────────────────────────────────────────
+async function loadChart() {
+  try {
+    const res = await fetch('/api/chart');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.error) return;
+
+    if (!priceChart) initCharts();
+
+    candleSeries.setData(data.candles);
+    rsiLineSeries.setData(data.rsi);
+
+    // Draw overbought / oversold lines
+    rsiLineSeries.createPriceLine({ price: rsiOverbought, color: 'rgba(248,81,73,0.6)',   lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, title: 'OB' });
+    rsiLineSeries.createPriceLine({ price: rsiOversold,   color: 'rgba(63,185,80,0.6)',   lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, title: 'OS' });
+    rsiLineSeries.createPriceLine({ price: 50,             color: 'rgba(139,148,158,0.3)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted  });
+
+    priceChart.timeScale().fitContent();
+    rsiChart.timeScale().fitContent();
+  } catch (_) {}
+}
+
+// ── Status update ─────────────────────────────────────────────────────────
+async function loadStatus() {
+  try {
+    const res = await fetch('/api/status');
+    const data = await res.json();
+    if (data.error) return;
+
+    rsiOversold  = data.rsi_oversold  ?? 30;
+    rsiOverbought = data.rsi_overbought ?? 70;
+
+    // Price
+    document.getElementById('stat-price').textContent = '$' + fmt(data.price, 4);
+    document.getElementById('stat-symbol').textContent = data.symbol ?? 'XRP/USDT';
+
+    // RSI
+    const rsi = data.rsi;
+    const rsiEl = document.getElementById('stat-rsi');
+    const rsiLabel = document.getElementById('stat-rsi-label');
+    rsiEl.textContent = fmt(rsi, 2);
+    if (rsi <= rsiOversold) {
+      rsiEl.className = 'card-value green';
+      rsiLabel.textContent = '↓ Oversold — BUY zone';
+    } else if (rsi >= rsiOverbought) {
+      rsiEl.className = 'card-value red';
+      rsiLabel.textContent = '↑ Overbought — SELL zone';
+    } else {
+      rsiEl.className = 'card-value yellow';
+      rsiLabel.textContent = 'Neutral (' + rsiOversold + '–' + rsiOverbought + ')';
+    }
+
+    // Signal
+    let signal = 'HOLD';
+    if (rsi <= rsiOversold) signal = 'BUY';
+    else if (rsi >= rsiOverbought) signal = 'SELL';
+    document.getElementById('stat-signal').innerHTML = `<span class="signal-badge signal-${signal}">${signal}</span>`;
+    document.getElementById('stat-signal-sub').textContent =
+      signal === 'BUY'  ? 'RSI oversold threshold reached' :
+      signal === 'SELL' ? 'RSI overbought threshold reached' :
+                          'Waiting for threshold';
+
+    // Balances
+    const xrp = data.xrp_balance ?? 0;
+    const price = data.price ?? 0;
+    document.getElementById('stat-xrp').textContent = fmt(xrp, 4) + ' XRP';
+    document.getElementById('stat-xrp-usdt').textContent = '≈ $' + fmt(xrp * price, 2) + ' USDT';
+    document.getElementById('stat-usdt').textContent = '$' + fmt(data.usdt_balance, 2);
+
+    // Bot status
+    const running = data.running;
+    const badge = document.getElementById('status-badge');
+    const dot   = document.getElementById('status-dot');
+    badge.className = 'status-badge ' + (running ? 'running' : 'stopped');
+    dot.className   = 'dot' + (running ? ' pulse' : '');
+    document.getElementById('status-text').textContent = running ? 'RUNNING' : 'STOPPED';
+    document.getElementById('btn-start').disabled = running;
+    document.getElementById('btn-stop').disabled  = !running;
+
+    // Last updated
+    document.getElementById('last-updated').textContent =
+      'Updated ' + new Date().toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+
+  } catch (_) {}
+}
+
+// ── P&L update ────────────────────────────────────────────────────────────
+async function loadPnl() {
+  try {
+    const res = await fetch('/api/pnl');
+    const data = await res.json();
+
+    const total = data.total_pnl ?? 0;
+    const el = document.getElementById('pnl-total');
+    el.textContent = fmtUSD(total);
+    el.className   = 'card-value ' + (total >= 0 ? 'green' : 'red');
+
+    if (data.completed_trades > 0) {
+      document.getElementById('pnl-sub').textContent = data.win_rate + '% win rate';
+      document.getElementById('pnl-grid').style.display = 'grid';
+      document.getElementById('pnl-wins').textContent   = data.winning_trades;
+      document.getElementById('pnl-losses').textContent = data.losing_trades;
+      document.getElementById('pnl-trades').textContent = data.completed_trades;
+      document.getElementById('pnl-winrate').textContent = data.win_rate + '%';
+    } else {
+      document.getElementById('pnl-sub').textContent = 'No completed trades yet';
+      document.getElementById('pnl-grid').style.display = 'none';
+    }
+  } catch (_) {}
+}
+
+// ── Trade history ─────────────────────────────────────────────────────────
+async function loadTrades() {
+  try {
+    const res = await fetch('/api/trades');
+    const trades = await res.json();
+    const tbody = document.getElementById('trade-tbody');
+
+    if (!trades.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No trades yet — start the bot to begin trading.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = trades.map(t => {
+      const isBuy = t.side === 'BUY';
+      const value = isBuy ? t.cost : t.proceeds;
+      return `<tr>
+        <td>${fmtTime(t.timestamp)}</td>
+        <td class="${isBuy ? 'side-buy' : 'side-sell'}">${t.side}</td>
+        <td>${fmt(t.amount, 2)}</td>
+        <td>$${fmt(t.price, 4)}</td>
+        <td>$${fmt(value, 2)}</td>
+      </tr>`;
+    }).join('');
+  } catch (_) {}
+}
+
+// ── Bot controls ──────────────────────────────────────────────────────────
+async function startBot() {
+  document.getElementById('btn-start').disabled = true;
+  try {
+    await fetch('/api/bot/start', { method: 'POST' });
+    await loadStatus();
+  } catch (_) {
+    document.getElementById('btn-start').disabled = false;
+  }
+}
+
+async function stopBot() {
+  document.getElementById('btn-stop').disabled = true;
+  try {
+    await fetch('/api/bot/stop', { method: 'POST' });
+    await loadStatus();
+  } catch (_) {
+    document.getElementById('btn-stop').disabled = false;
+  }
+}
+
+// ── Initialise & poll ─────────────────────────────────────────────────────
+async function init() {
+  initCharts();
+  await Promise.all([loadStatus(), loadChart(), loadPnl(), loadTrades()]);
+
+  setInterval(loadStatus, STATUS_INTERVAL);
+  setInterval(async () => {
+    await loadChart();
+  }, CHART_INTERVAL);
+  setInterval(async () => {
+    await loadPnl();
+    await loadTrades();
+  }, STATUS_INTERVAL);
+}
+
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
